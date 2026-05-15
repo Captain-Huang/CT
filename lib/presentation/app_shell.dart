@@ -10,6 +10,7 @@ class AppShell extends StatelessWidget {
     _Destination('今日', Icons.today_outlined, '/'),
     _Destination('训练', Icons.edit_note_outlined, '/training'),
     _Destination('反馈', Icons.rate_review_outlined, '/feedback'),
+    _Destination('AI 对话', Icons.chat_bubble_outline, '/ai-chat'),
     _Destination('错误库', Icons.bug_report_outlined, '/errors'),
     _Destination('复盘', Icons.fact_check_outlined, '/review'),
     _Destination('能力地图', Icons.hub_outlined, '/skills'),

@@ -3,9 +3,11 @@ import 'package:go_router/go_router.dart';
 
 import '../data/app_database.dart';
 import '../data/repositories.dart';
+import '../data/secure_ai_key_store.dart';
 import '../domain/ai_feedback_service.dart';
 import '../domain/training_content.dart';
 import 'app_shell.dart';
+import 'pages/ai_chat_page.dart';
 import 'pages/errors_page.dart';
 import 'pages/feedback_page.dart';
 import 'pages/home_page.dart';
@@ -24,9 +26,30 @@ final repositoryProvider = Provider<AppRepository>((ref) {
   return AppRepository(ref.watch(databaseProvider));
 });
 
-final aiFeedbackProvider = Provider<AiFeedbackService>((ref) {
-  return LocalAiFeedbackService();
+final secureAiKeyStoreProvider = Provider<SecureAiKeyStore>((ref) {
+  return const SecureAiKeyStore();
 });
+
+final aiSettingsProvider = StreamProvider<AiSettings>((ref) {
+  return ref.watch(repositoryProvider).watchAiSettings();
+});
+
+final aiCoachProvider = FutureProvider<AiCoachService>((ref) async {
+  final repository = ref.watch(repositoryProvider);
+  final settings = await repository.getAiSettings();
+  final local = LocalAiFeedbackService();
+  final keyStore = ref.watch(secureAiKeyStoreProvider);
+  final apiKey = await keyStore.readApiKey();
+  if (!settings.enabled || apiKey.isEmpty) {
+    return local;
+  }
+  return ResilientAiCoachService(
+    primary: OpenAiCoachService(settings: settings, apiKey: apiKey),
+    fallback: local,
+  );
+});
+
+final aiFeedbackProvider = aiCoachProvider;
 
 final sessionsProvider = StreamProvider<List<TrainingSession>>((ref) {
   return ref.watch(repositoryProvider).watchSessions();
@@ -42,6 +65,16 @@ final dailyReviewsProvider = StreamProvider<List<DailyReview>>((ref) {
 
 final weeklyReviewsProvider = StreamProvider<List<WeeklyReview>>((ref) {
   return ref.watch(repositoryProvider).watchWeeklyReviews();
+});
+
+final chatConversationsProvider =
+    StreamProvider<List<ChatConversation>>((ref) {
+  return ref.watch(repositoryProvider).watchChatConversations();
+});
+
+final chatMessagesProvider =
+    StreamProvider.family<List<ChatMessage>, int>((ref, conversationId) {
+  return ref.watch(repositoryProvider).watchChatMessages(conversationId);
 });
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -70,6 +103,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => FeedbackPage(
               sessionId: int.tryParse(state.pathParameters['id'] ?? ''),
             ),
+          ),
+          GoRoute(
+            path: '/ai-chat',
+            builder: (context, state) => const AiChatPage(),
           ),
           GoRoute(
             path: '/errors',

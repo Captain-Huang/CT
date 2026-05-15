@@ -7,11 +7,19 @@ import '../../domain/training_content.dart';
 import '../providers.dart';
 import '../widgets/common.dart';
 
-class HomePage extends ConsumerWidget {
+class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends ConsumerState<HomePage> {
+  bool _recommending = false;
+  String _aiRecommendation = '';
+
+  @override
+  Widget build(BuildContext context) {
     final sessions = ref.watch(sessionsProvider);
     final errors = ref.watch(errorsProvider);
 
@@ -66,13 +74,40 @@ class HomePage extends ConsumerWidget {
                         ),
                       ),
                     const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: () {
-                        context.go('/training?template=${template.id}');
-                      },
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: const Text('开始训练'),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () {
+                            context.go('/training?template=${template.id}');
+                          },
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: const Text('开始训练'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: _recommending
+                              ? null
+                              : _recommendToday,
+                          icon: _recommending
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.auto_awesome_outlined),
+                          label: const Text('生成今日训练'),
+                        ),
+                      ],
                     ),
+                    if (_aiRecommendation.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _aiRecommendation,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -160,5 +195,27 @@ class HomePage extends ConsumerWidget {
         },
       ),
     );
+  }
+
+  Future<void> _recommendToday() async {
+    setState(() => _recommending = true);
+    try {
+      final repository = ref.read(repositoryProvider);
+      final sessions = await repository.getSessions();
+      final errors = await repository.getErrors();
+      final recommendation = await (await ref.read(aiCoachProvider.future))
+          .recommendNextTraining(sessions, errors);
+      if (mounted) {
+        setState(() => _aiRecommendation = recommendation);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('生成今日训练失败：$error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _recommending = false);
+    }
   }
 }

@@ -43,7 +43,7 @@ class _FeedbackPageState extends ConsumerState<FeedbackPage> {
             );
           }
           final template = templateById(session.templateId);
-          final feedback = AiFeedbackResult.fromJson(session.aiFeedbackJson);
+          final feedback = AiCoachResult.fromJson(session.aiFeedbackJson);
           final kind = TrainingKind.fromValue(session.trainingType);
           final errorItems = errors.maybeWhen<List<ErrorRecord>>(
             data: (items) => items,
@@ -74,6 +74,8 @@ class _FeedbackPageState extends ConsumerState<FeedbackPage> {
                     _FeedbackLine(title: '最大的问题', text: feedback.mainProblem),
                     _FeedbackLine(title: '一个具体修改建议', text: feedback.suggestion),
                     _FeedbackLine(title: '下次训练建议', text: feedback.nextTraining),
+                    if (feedback.warning.isNotEmpty)
+                      _FeedbackLine(title: '兜底提示', text: feedback.warning),
                   ],
                 ),
               ),
@@ -114,7 +116,37 @@ class _FeedbackPageState extends ConsumerState<FeedbackPage> {
                   label: const Text('记录错误'),
                 ),
                 child: sessionErrors.isEmpty
-                    ? const Text('还没有为本次训练记录错误。请至少记录一个，写清楚下次怎么修。')
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('还没有为本次训练记录错误。请至少记录一个，写清楚下次怎么修。'),
+                          if (feedback.errorDrafts.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              'AI 错误草稿',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 6),
+                            for (final draft in feedback.errorDrafts)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(draft.title),
+                                subtitle: Text('${draft.errorType} · ${draft.nextReminder}'),
+                                trailing: FilledButton.tonal(
+                                  onPressed: () => showDialog<void>(
+                                    context: context,
+                                    builder: (context) => ErrorRecordDialog(
+                                      sessionId: session.id,
+                                      kind: kind,
+                                      draft: draft,
+                                    ),
+                                  ),
+                                  child: const Text('确认记录'),
+                                ),
+                              ),
+                          ],
+                        ],
+                      )
                     : Column(
                         children: [
                           for (final error in sessionErrors)
@@ -175,10 +207,12 @@ class ErrorRecordDialog extends ConsumerStatefulWidget {
     super.key,
     this.sessionId,
     required this.kind,
+    this.draft,
   });
 
   final int? sessionId;
   final TrainingKind kind;
+  final AiErrorDraft? draft;
 
   @override
   ConsumerState<ErrorRecordDialog> createState() => _ErrorRecordDialogState();
@@ -195,6 +229,22 @@ class _ErrorRecordDialogState extends ConsumerState<ErrorRecordDialog> {
   late String _errorType = errorTypesForKind(widget.kind).first;
   bool _repeated = false;
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final draft = widget.draft?.normalized(widget.kind);
+    if (draft != null) {
+      _title.text = draft.title;
+      _description.text = draft.description;
+      _scene.text = draft.triggerScene;
+      _thought.text = draft.thoughtAtTheTime;
+      _better.text = draft.betterPractice;
+      _reminder.text = draft.nextReminder;
+      _errorType = draft.errorType;
+      _repeated = draft.repeated;
+    }
+  }
 
   @override
   void dispose() {

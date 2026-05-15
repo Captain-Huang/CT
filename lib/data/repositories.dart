@@ -35,6 +35,19 @@ class AppRepository {
         .watch();
   }
 
+  Stream<List<ChatConversation>> watchChatConversations() {
+    return (db.select(db.chatConversations)
+          ..orderBy([(row) => OrderingTerm.desc(row.updatedAt)]))
+        .watch();
+  }
+
+  Stream<List<ChatMessage>> watchChatMessages(int conversationId) {
+    return (db.select(db.chatMessages)
+          ..where((row) => row.conversationId.equals(conversationId))
+          ..orderBy([(row) => OrderingTerm.asc(row.createdAt)]))
+        .watch();
+  }
+
   Future<List<TrainingSession>> getSessions() {
     return (db.select(db.trainingSessions)
           ..orderBy([(row) => OrderingTerm.desc(row.createdAt)]))
@@ -47,9 +60,78 @@ class AppRepository {
         .get();
   }
 
+  Future<List<ChatMessage>> getChatMessages(int conversationId) {
+    return (db.select(db.chatMessages)
+          ..where((row) => row.conversationId.equals(conversationId))
+          ..orderBy([(row) => OrderingTerm.asc(row.createdAt)]))
+        .get();
+  }
+
   Future<TrainingSession?> getSession(int id) {
     return (db.select(db.trainingSessions)..where((row) => row.id.equals(id)))
         .getSingleOrNull();
+  }
+
+  Future<int> createChatConversation({String title = '新的对话'}) {
+    final now = DateTime.now();
+    return db.into(db.chatConversations).insert(
+          ChatConversationsCompanion.insert(
+            title: title,
+            createdAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
+  }
+
+  Future<void> renameChatConversation(int id, String title) {
+    final safeTitle = title.trim().isEmpty ? '未命名对话' : title.trim();
+    return (db.update(db.chatConversations)..where((row) => row.id.equals(id)))
+        .write(
+      ChatConversationsCompanion(
+        title: Value(safeTitle),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> deleteChatConversation(int id) {
+    return (db.delete(db.chatConversations)..where((row) => row.id.equals(id)))
+        .go();
+  }
+
+  Future<void> updateChatContext(
+    int id,
+    Map<String, bool> pinnedContext,
+  ) {
+    return (db.update(db.chatConversations)..where((row) => row.id.equals(id)))
+        .write(
+      ChatConversationsCompanion(
+        pinnedContextJson: Value(jsonEncode(pinnedContext)),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<int> addChatMessage({
+    required int conversationId,
+    required String role,
+    required String content,
+    String status = 'sent',
+    Map<String, Object?> metadata = const {},
+  }) async {
+    final id = await db.into(db.chatMessages).insert(
+          ChatMessagesCompanion.insert(
+            conversationId: conversationId,
+            role: role,
+            content: content,
+            status: Value(status),
+            metadataJson: Value(jsonEncode(metadata)),
+          ),
+        );
+    await (db.update(db.chatConversations)
+          ..where((row) => row.id.equals(conversationId)))
+        .write(ChatConversationsCompanion(updatedAt: Value(DateTime.now())));
+    return id;
   }
 
   Future<int> saveDraft({
@@ -101,6 +183,36 @@ class AppRepository {
         selfReviewJson: Value(jsonEncode(review)),
       ),
     );
+  }
+
+  Stream<AiSettings> watchAiSettings() {
+    return (db.select(db.appSettings)..where((row) => row.key.equals('ai')))
+        .watchSingleOrNull()
+        .map((row) {
+      if (row == null) {
+        return AiSettings.defaults;
+      }
+      return AiSettings.fromJson(jsonDecode(row.value) as Map<String, dynamic>);
+    });
+  }
+
+  Future<AiSettings> getAiSettings() async {
+    final row = await (db.select(db.appSettings)
+          ..where((item) => item.key.equals('ai')))
+        .getSingleOrNull();
+    if (row == null) {
+      return AiSettings.defaults;
+    }
+    return AiSettings.fromJson(jsonDecode(row.value) as Map<String, dynamic>);
+  }
+
+  Future<void> saveAiSettings(AiSettings settings) {
+    return db.into(db.appSettings).insertOnConflictUpdate(
+          AppSettingsCompanion.insert(
+            key: 'ai',
+            value: jsonEncode(settings.toJson()),
+          ),
+        );
   }
 
   Future<int> addError({
@@ -191,6 +303,8 @@ class AppRepository {
 
   Future<void> clearAll() async {
     await db.transaction(() async {
+      await db.delete(db.chatMessages).go();
+      await db.delete(db.chatConversations).go();
       await db.delete(db.errorRecords).go();
       await db.delete(db.trainingSessions).go();
       await db.delete(db.dailyReviews).go();
@@ -204,12 +318,16 @@ class AppRepository {
     final errors = await db.select(db.errorRecords).get();
     final dailyReviews = await db.select(db.dailyReviews).get();
     final weeklyReviews = await db.select(db.weeklyReviews).get();
+    final chatConversations = await db.select(db.chatConversations).get();
+    final chatMessages = await db.select(db.chatMessages).get();
     final settings = await db.select(db.appSettings).get();
     return const JsonEncoder.withIndent('  ').convert({
       'trainingSessions': sessions.map(_sessionToJson).toList(),
       'errorRecords': errors.map(_errorToJson).toList(),
       'dailyReviews': dailyReviews.map(_dailyToJson).toList(),
       'weeklyReviews': weeklyReviews.map(_weeklyToJson).toList(),
+      'chatConversations': chatConversations.map(_chatConversationToJson).toList(),
+      'chatMessages': chatMessages.map(_chatMessageToJson).toList(),
       'settings': settings.map((item) => item.toJson()).toList(),
     });
   }
@@ -293,6 +411,33 @@ class AppRepository {
                 reduceNextWeek: item['reduceNextWeek'] as String? ?? '',
                 focusNextWeek: item['focusNextWeek'] as String? ?? '',
                 createdAt: Value(DateTime.parse(item['createdAt'] as String)),
+              ),
+            );
+      }
+      for (final row in (data['chatConversations'] as List? ?? [])) {
+        final item = row as Map<String, dynamic>;
+        await db.into(db.chatConversations).insert(
+              ChatConversationsCompanion.insert(
+                id: Value(item['id'] as int),
+                title: item['title'] as String? ?? '未命名对话',
+                createdAt: Value(DateTime.parse(item['createdAt'] as String)),
+                updatedAt: Value(DateTime.parse(item['updatedAt'] as String)),
+                pinnedContextJson:
+                    Value(item['pinnedContextJson'] as String? ?? '{}'),
+              ),
+            );
+      }
+      for (final row in (data['chatMessages'] as List? ?? [])) {
+        final item = row as Map<String, dynamic>;
+        await db.into(db.chatMessages).insert(
+              ChatMessagesCompanion.insert(
+                id: Value(item['id'] as int),
+                conversationId: item['conversationId'] as int,
+                role: item['role'] as String,
+                content: item['content'] as String,
+                createdAt: Value(DateTime.parse(item['createdAt'] as String)),
+                status: Value(item['status'] as String? ?? 'sent'),
+                metadataJson: Value(item['metadataJson'] as String? ?? '{}'),
               ),
             );
       }
@@ -417,6 +562,24 @@ Map<String, Object?> _weeklyToJson(WeeklyReview item) => {
       'reduceNextWeek': item.reduceNextWeek,
       'focusNextWeek': item.focusNextWeek,
       'createdAt': item.createdAt.toIso8601String(),
+    };
+
+Map<String, Object?> _chatConversationToJson(ChatConversation item) => {
+      'id': item.id,
+      'title': item.title,
+      'createdAt': item.createdAt.toIso8601String(),
+      'updatedAt': item.updatedAt.toIso8601String(),
+      'pinnedContextJson': item.pinnedContextJson,
+    };
+
+Map<String, Object?> _chatMessageToJson(ChatMessage item) => {
+      'id': item.id,
+      'conversationId': item.conversationId,
+      'role': item.role,
+      'content': item.content,
+      'createdAt': item.createdAt.toIso8601String(),
+      'status': item.status,
+      'metadataJson': item.metadataJson,
     };
 
 DateTime? _parseNullableDate(Object? value) {

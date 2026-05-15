@@ -26,6 +26,8 @@ class _TrainingPageState extends ConsumerState<TrainingPage> {
   int _remainingSeconds = trainingModes[1].minutes * 60;
   int? _draftId;
   bool _submitting = false;
+  bool _askingCoach = false;
+  List<String> _followUps = const [];
 
   @override
   void initState() {
@@ -141,10 +143,25 @@ class _TrainingPageState extends ConsumerState<TrainingPage> {
           InfoPanel(
             title: _template.title,
             icon: Icons.assignment_outlined,
-            trailing: FilledButton.tonalIcon(
-              onPressed: _toggleTimer,
-              icon: Icon(_timer == null ? Icons.play_arrow : Icons.pause),
-              label: Text(_formatRemaining()),
+            trailing: Wrap(
+              spacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: _askCoach,
+                  icon: _askingCoach
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.psychology_alt_outlined),
+                  label: const Text('让教练追问'),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _toggleTimer,
+                  icon: Icon(_timer == null ? Icons.play_arrow : Icons.pause),
+                  label: Text(_formatRemaining()),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -159,6 +176,22 @@ class _TrainingPageState extends ConsumerState<TrainingPage> {
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
+                if (_followUps.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text('教练追问', style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 6),
+                  for (final question in _followUps)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('• '),
+                          Expanded(child: Text(question)),
+                        ],
+                      ),
+                    ),
+                ],
               ],
             ),
           ),
@@ -247,8 +280,8 @@ class _TrainingPageState extends ConsumerState<TrainingPage> {
       setState(() => _submitting = false);
       return;
     }
-    final feedback =
-        await ref.read(aiFeedbackProvider).generate(session, recentErrors);
+    final feedback = await (await ref.read(aiCoachProvider.future))
+        .generateFeedback(session, recentErrors);
     await repository.submitTraining(
       id: id,
       answers: answers,
@@ -256,6 +289,27 @@ class _TrainingPageState extends ConsumerState<TrainingPage> {
     );
     if (mounted) {
       context.go('/feedback/$id');
+    }
+  }
+
+  Future<void> _askCoach() async {
+    setState(() => _askingCoach = true);
+    try {
+      final questions = await (await ref.read(aiCoachProvider.future))
+          .generateFollowUps(_template, _answers());
+      if (mounted) {
+        setState(() => _followUps = questions);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('教练追问失败：$error')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _askingCoach = false);
+      }
     }
   }
 

@@ -24,6 +24,10 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
   final _keep = TextEditingController();
   final _reduce = TextEditingController();
   final _focus = TextEditingController();
+  bool _summarizingDaily = false;
+  bool _summarizingWeekly = false;
+  String _dailyAiSummary = '';
+  String _weeklyAiSummary = '';
 
   @override
   void dispose() {
@@ -102,8 +106,25 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
           InfoPanel(
             title: '每日复盘 · 3 分钟',
             icon: Icons.today_outlined,
+            trailing: FilledButton.tonalIcon(
+              onPressed: _summarizingDaily
+                  ? null
+                  : () => _summarizeDaily(sessions, errors),
+              icon: _summarizingDaily
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome_outlined),
+              label: const Text('AI 总结'),
+            ),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_dailyAiSummary.isNotEmpty) ...[
+                  Text(_dailyAiSummary),
+                  const SizedBox(height: 12),
+                ],
                 _field(_dailyTraining, '今天完成了什么训练？'),
                 _field(_dailyOutputs, '今天产生了什么输出？'),
                 _field(_dailyErrors, '今天暴露了什么错误？'),
@@ -123,9 +144,25 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
           InfoPanel(
             title: '每周复盘 · 30 分钟',
             icon: Icons.date_range_outlined,
+            trailing: FilledButton.tonalIcon(
+              onPressed: _summarizingWeekly
+                  ? null
+                  : () => _summarizeWeekly(sessions, errors),
+              icon: _summarizingWeekly
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome_outlined),
+              label: const Text('AI 总结'),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_weeklyAiSummary.isNotEmpty) ...[
+                  Text(_weeklyAiSummary),
+                  const SizedBox(height: 12),
+                ],
                 Text('重复错误 Top 3：${metrics.repeatedTop3.isEmpty ? '暂无' : metrics.repeatedTop3.join('、')}'),
                 const SizedBox(height: 12),
                 _field(_valuable, '最有价值的一次训练'),
@@ -203,6 +240,38 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
     }
   }
 
+  Future<void> _summarizeDaily(
+    List<TrainingSession> sessions,
+    List<ErrorRecord> errors,
+  ) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final todaySessions = sessions
+        .where((item) =>
+            item.createdAt.isAfter(today.subtract(const Duration(seconds: 1))) &&
+            item.status != 'draft')
+        .toList();
+    final todayErrors = errors
+        .where((item) => item.date.isAfter(today.subtract(const Duration(seconds: 1))))
+        .toList();
+    setState(() => _summarizingDaily = true);
+    try {
+      final summary = await (await ref.read(aiCoachProvider.future))
+          .summarizeDailyReview(todaySessions, todayErrors);
+      if (mounted) {
+        setState(() {
+          _dailyAiSummary = summary;
+          if (_dailyOutputs.text.trim().isEmpty) _dailyOutputs.text = summary;
+          if (_dailyErrors.text.trim().isEmpty) {
+            _dailyErrors.text = todayErrors.map((e) => e.errorType).join('、');
+          }
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _summarizingDaily = false);
+    }
+  }
+
   Future<void> _saveWeekly(WeeklyMetrics metrics) async {
     await ref.read(repositoryProvider).saveWeeklyReview(
           metrics: metrics,
@@ -219,6 +288,37 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('每周复盘已保存')),
       );
+    }
+  }
+
+  Future<void> _summarizeWeekly(
+    List<TrainingSession> sessions,
+    List<ErrorRecord> errors,
+  ) async {
+    final now = DateTime.now();
+    final weekStart = DateTime(now.year, now.month, now.day)
+        .subtract(Duration(days: now.weekday - 1));
+    final weekSessions = sessions
+        .where((item) =>
+            item.createdAt.isAfter(weekStart.subtract(const Duration(seconds: 1))) &&
+            item.status != 'draft')
+        .toList();
+    final weekErrors = errors
+        .where((item) =>
+            item.date.isAfter(weekStart.subtract(const Duration(seconds: 1))))
+        .toList();
+    setState(() => _summarizingWeekly = true);
+    try {
+      final summary = await (await ref.read(aiCoachProvider.future))
+          .summarizeWeeklyReview(weekSessions, weekErrors);
+      if (mounted) {
+        setState(() {
+          _weeklyAiSummary = summary;
+          if (_focus.text.trim().isEmpty) _focus.text = summary;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _summarizingWeekly = false);
     }
   }
 }

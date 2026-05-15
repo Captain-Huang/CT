@@ -60,6 +60,25 @@ class WeeklyReviews extends Table {
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 }
 
+class ChatConversations extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get title => text()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  TextColumn get pinnedContextJson => text().withDefault(const Constant('{}'))();
+}
+
+class ChatMessages extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get conversationId =>
+      integer().references(ChatConversations, #id, onDelete: KeyAction.cascade)();
+  TextColumn get role => text()();
+  TextColumn get content => text()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  TextColumn get status => text().withDefault(const Constant('sent'))();
+  TextColumn get metadataJson => text().withDefault(const Constant('{}'))();
+}
+
 class AppSettings extends Table {
   TextColumn get key => text()();
   TextColumn get value => text()();
@@ -74,6 +93,8 @@ class AppSettings extends Table {
     ErrorRecords,
     DailyReviews,
     WeeklyReviews,
+    ChatConversations,
+    ChatMessages,
     AppSettings,
   ],
 )
@@ -81,5 +102,15 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'mindloop.sqlite'));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onUpgrade: (migrator, from, to) async {
+          if (from < 2) {
+            await migrator.createTable(chatConversations);
+            await migrator.createTable(chatMessages);
+          }
+        },
+      );
 }
